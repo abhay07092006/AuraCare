@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Patient, EPrescription, MedicationItem } from '@/types';
 import { useAuraCare } from '@/lib/context';
 import confetti from 'canvas-confetti';
@@ -68,6 +68,13 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
   const [newMedInst, setNewMedInst] = useState('');
   const [isGenerated, setIsGenerated] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      setDiagnosis(patient.triageResult?.primarySuspectedConditions[0]?.name || patient.chiefComplaint);
+      setIsGenerated(false);
+    }
+  }, [isOpen, patient.id, patient.chiefComplaint, patient.triageResult]);
+
   if (!isOpen) return null;
 
   const handleAddMed = (e: React.FormEvent) => {
@@ -124,8 +131,9 @@ export const PrescriptionModal: React.FC<PrescriptionModalProps> = ({
     }
 
     setTimeout(() => {
+      setIsGenerated(false);
       onClose();
-    }, 1500);
+    }, 1200);
   };
 
   const handlePrint = () => {

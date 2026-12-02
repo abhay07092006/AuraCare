@@ -172,7 +172,16 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
   let baseUrgency = 15; // baseline
 
   // 1. Critical Cardiovascular / Shock Red Flags
-  const isChestPain = textToScan.includes('chest pain') || textToScan.includes('pressure in chest') || textToScan.includes('angina') || textToScan.includes('radiating to arm') || textToScan.includes('jaw pain');
+  const isChestPain =
+    textToScan.includes('chest pain') ||
+    textToScan.includes('chest tightness') ||
+    textToScan.includes('chest pressure') ||
+    textToScan.includes('pressure in chest') ||
+    textToScan.includes('angina') ||
+    textToScan.includes('radiating to') ||
+    textToScan.includes('jaw pain') ||
+    textToScan.includes('heart pain') ||
+    textToScan.includes('palpitation');
   const isDiaphoretic = textToScan.includes('sweat') || textToScan.includes('cold clammy') || textToScan.includes('diaphoresis');
   const isSyncope = textToScan.includes('passed out') || textToScan.includes('fainted') || textToScan.includes('loss of consciousness') || textToScan.includes('syncope');
 
@@ -182,15 +191,15 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
       suspectedConditions.push({
         name: isSyncope ? 'Cardiogenic Syncope / Hemodynamic Collapse' : 'Acute Coronary Syndrome (STEMI/NSTEMI)',
         probability: 91,
-        rationale: isSyncope ? 'Loss of consciousness with abnormal vital signs requires urgent telemetry and cardiac evaluation.' : 'Substernal chest pain with radiation, autonomic symptoms (diaphoresis/nausea), and abnormal hemodynamics.',
+        rationale: isSyncope ? 'Loss of consciousness with abnormal vital signs requires urgent telemetry and cardiac evaluation.' : 'Substernal chest discomfort with radiation, autonomic symptoms (diaphoresis/nausea), or abnormal hemodynamics.',
         icd10Code: isSyncope ? 'R55' : 'I21.9'
       });
       baseUrgency += 60;
     } else {
       suspectedConditions.push({
-        name: 'Atypical Angina / Musculoskeletal Chest Pain',
+        name: 'Atypical Angina / Arrhythmia / Musculoskeletal Chest Pain',
         probability: 65,
-        rationale: 'Thoracic discomfort requiring urgent ECG and troponin serial measurement to rule out ischemic etiology.',
+        rationale: 'Thoracic discomfort or palpitations requiring urgent ECG and troponin serial measurement to rule out ischemic etiology.',
         icd10Code: 'R07.9'
       });
       baseUrgency += 35;
@@ -198,8 +207,23 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
   }
 
   // 2. Critical Respiratory Red Flags
-  const isSevereDyspnea = textToScan.includes('cannot breathe') || textToScan.includes('gasping') || textToScan.includes('suffocating') || textToScan.includes('blue lips') || textToScan.includes('stridor');
-  const isCoughFever = (textToScan.includes('cough') || textToScan.includes('sputum')) && (input.vitals.temperature >= 100.4 || textToScan.includes('fever') || textToScan.includes('chills'));
+  const isSevereDyspnea =
+    textToScan.includes('cannot breathe') ||
+    textToScan.includes('can\'t breathe') ||
+    textToScan.includes('gasping') ||
+    textToScan.includes('suffocating') ||
+    textToScan.includes('blue lips') ||
+    textToScan.includes('stridor') ||
+    textToScan.includes('severe shortness of breath');
+  const isModerateDyspnea =
+    textToScan.includes('shortness of breath') ||
+    textToScan.includes('short of breath') ||
+    textToScan.includes('difficulty breathing') ||
+    textToScan.includes('breathless') ||
+    textToScan.includes('wheezing') ||
+    textToScan.includes('asthma');
+  const isCoughFever = (textToScan.includes('cough') || textToScan.includes('sputum') || textToScan.includes('phlegm')) && (input.vitals.temperature >= 100.4 || textToScan.includes('fever') || textToScan.includes('chills'));
+  const isFebrileIllness = input.vitals.temperature >= 100.4 || textToScan.includes('fever') || textToScan.includes('chills') || textToScan.includes('rigors');
 
   if (input.vitals.oxygenSat < 90 || isSevereDyspnea) {
     redFlags.push(`Critical respiratory distress: SpO2 ${input.vitals.oxygenSat}% with elevated work of breathing`);
@@ -211,7 +235,7 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
     });
     baseUrgency += 55;
   } else if (isCoughFever) {
-    if (input.vitals.oxygenSat <= 94 || input.vitals.respiratoryRate > 22) {
+    if (input.vitals.oxygenSat <= 94 || input.vitals.respiratoryRate > 22 || textToScan.includes('consolidation') || textToScan.includes('pneumonia')) {
       suspectedConditions.push({
         name: 'Community-Acquired Pneumonia (Moderate/Severe)',
         probability: 82,
@@ -228,11 +252,20 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
       });
       baseUrgency += 20;
     }
+  } else if (isModerateDyspnea) {
+    suspectedConditions.push({
+      name: 'Acute Bronchospasm / Asthma Exacerbation',
+      probability: 78,
+      rationale: 'Dyspnea or wheezing requiring pulse oximetry monitoring, peak flow check, and bronchodilator evaluation.',
+      icd10Code: 'J45.901'
+    });
+    baseUrgency += 32;
   }
 
-  // 3. Neurological Red Flags (Stroke / Meningitis)
+  // 3. Neurological Red Flags (Stroke / Meningitis / Headache)
   const isStrokeSigns = textToScan.includes('slurred speech') || textToScan.includes('facial droop') || textToScan.includes('arm weakness') || textToScan.includes('numbness on one side') || textToScan.includes('sudden vision loss');
   const isThunderclapHeadache = textToScan.includes('worst headache') || textToScan.includes('thunderclap') || textToScan.includes('stiff neck');
+  const isHeadache = textToScan.includes('headache') || textToScan.includes('migraine') || textToScan.includes('dizziness') || textToScan.includes('vertigo');
 
   if (isStrokeSigns) {
     redFlags.push('Positive Stroke FAST indicators: acute focal neurological deficit — Code Stroke time-sensitive window');
@@ -252,10 +285,18 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
       icd10Code: 'I60.9'
     });
     baseUrgency += 50;
+  } else if (isHeadache) {
+    suspectedConditions.push({
+      name: input.severity >= 7 ? 'Acute Severe Migraine / Cephalalgia' : 'Tension Headache / Benign Vestibular Episode',
+      probability: 75,
+      rationale: 'Cranial pain or dizziness without focal FAST stroke signs; screen blood pressure and hydration status.',
+      icd10Code: 'G43.9'
+    });
+    baseUrgency += input.severity >= 7 ? 24 : 10;
   }
 
-  // 4. Sepsis / Anaphylaxis Red Flags
-  const isAnaphylaxis = (textToScan.includes('peanut') || textToScan.includes('bee sting') || textToScan.includes('swelling in tongue') || textToScan.includes('hives') || textToScan.includes('throat closing')) && (textToScan.includes('wheezing') || input.vitals.systolicBP < 100);
+  // 4. Sepsis / Anaphylaxis / Systemic Infection Red Flags
+  const isAnaphylaxis = (textToScan.includes('peanut') || textToScan.includes('bee sting') || textToScan.includes('swelling in tongue') || textToScan.includes('hives') || textToScan.includes('throat closing') || textToScan.includes('allergic')) && (textToScan.includes('wheezing') || textToScan.includes('swelling') || input.vitals.systolicBP < 100);
   if (isAnaphylaxis) {
     redFlags.push('Severe Anaphylactic Reaction with airway / hemodynamic involvement');
     suspectedConditions.push({
@@ -267,8 +308,9 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
     baseUrgency += 60;
   }
 
-  // 5. Abdominal / Trauma Red Flags
+  // 5. Abdominal / GI / Urinary Red Flags
   const isSevereAbdomen = textToScan.includes('severe abdominal pain') || textToScan.includes('board-like abdomen') || textToScan.includes('vomiting blood') || textToScan.includes('black tarry stools');
+  const isGI = textToScan.includes('abdominal') || textToScan.includes('stomach') || textToScan.includes('nausea') || textToScan.includes('vomit') || textToScan.includes('diarrhea');
   if (isSevereAbdomen) {
     redFlags.push('Acute Abdomen / Gastrointestinal Bleeding: peritoneal irritation or active upper GI hemorrhage');
     suspectedConditions.push({
@@ -278,6 +320,24 @@ export function evaluateTriageFallback(input: TriageEvaluationInput): TriageResu
       icd10Code: 'K92.0'
     });
     baseUrgency += 45;
+  } else if (isGI) {
+    suspectedConditions.push({
+      name: 'Acute Gastroenteritis / Visceral Abdominal Pain',
+      probability: 76,
+      rationale: 'Gastrointestinal symptoms requiring hydration assessment, electrolyte check, and abdominal exam.',
+      icd10Code: 'K52.9'
+    });
+    baseUrgency += 18;
+  }
+
+  if (isFebrileIllness && suspectedConditions.length === 0) {
+    suspectedConditions.push({
+      name: input.vitals.temperature >= 102 ? 'Acute Systemic Febrile Illness / Sepsis Screen' : 'Acute Viral Febrile Syndrome',
+      probability: 78,
+      rationale: 'Elevated body temperature or rigors requiring infectious source workup and hydration.',
+      icd10Code: 'R50.9'
+    });
+    baseUrgency += input.vitals.temperature >= 102 ? 28 : 14;
   }
 
   // Integrate NEWS2 score and pain severity
@@ -382,7 +442,8 @@ export async function runAIEvaluation(
   input: TriageEvaluationInput,
   apiKey?: string
 ): Promise<TriageResult> {
-  const effectiveApiKey = apiKey || process.env.OPENAI_API_KEY;
+  const effectiveApiKey =
+    apiKey || (typeof process !== 'undefined' ? process.env?.OPENAI_API_KEY : undefined);
 
   if (effectiveApiKey && effectiveApiKey.startsWith('sk-')) {
     try {

@@ -116,7 +116,8 @@ export const Navbar: React.FC = () => {
             {/* Main Navigation Tabs */}
             <nav className="flex items-center gap-1 sm:gap-2">
               {navLinks.map((item) => {
-                const isActive = pathname === item.href;
+                const normalizedPath = pathname?.replace(/\/$/, '') || '';
+                const isActive = normalizedPath === item.href || normalizedPath.endsWith(item.href);
                 const Icon = item.icon;
                 return (
                   <Link

@@ -68,12 +68,23 @@ export default function PatientIntakePage() {
   // Uploaded reports
   const [uploadedReports, setUploadedReports] = useState<UploadedDocument[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [presetBanner, setPresetBanner] = useState<string | null>(null);
+
+  const isStaticMode = () => {
+    if (process.env.NEXT_PUBLIC_STATIC_EXPORT === 'true') return true;
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')) return true;
+    return false;
+  };
 
   // Load a demo preset
   const handleLoadPreset = (presetIndex: number) => {
     const preset = DEMO_PRESETS[presetIndex];
     if (!preset) return;
 
+    setFormError(null);
+    setEvaluationResult(null);
+    setNewPatientId(null);
     setName(preset.data.name);
     setAge(preset.data.age);
     setGender(preset.data.gender as any);
@@ -97,6 +108,7 @@ export default function PatientIntakePage() {
       setUploadedReports([]);
     }
 
+    setPresetBanner(`Loaded "${preset.title}" — demographics, vitals, symptoms${presetIndex < 2 ? ', and lab report' : ''} pre-filled.`);
     // Advance to symptoms view
     setCurrentStep(3);
   };
@@ -122,32 +134,53 @@ export default function PatientIntakePage() {
 
     try {
       let doc: UploadedDocument | null = null;
-      try {
-        const res = await fetch('/api/ocr', {
-          method: 'POST',
-          body: formData
-        });
-        if (res.ok) {
-          const data = await res.json();
-          doc = data.document;
+      if (!isStaticMode()) {
+        try {
+          const res = await fetch('/api/ocr', {
+            method: 'POST',
+            body: formData
+          });
+          if (res.ok) {
+            const data = await res.json();
+            doc = data.document;
+          }
+        } catch (err) {
+          console.warn('API OCR endpoint fallback to client extraction', err);
         }
-      } catch (err) {
-        console.warn('API OCR endpoint fallback to client extraction', err);
       }
 
       if (!doc) {
         const fileName = file.name;
+        const lowerName = fileName.toLowerCase();
+        let extractedText = `DOCUMENT OCR SCAN: Extracted from ${fileName}. Patient diagnostic metrics within observed clinical thresholds.`;
+        let extractedKeyValues: Record<string, string | number> = {
+          'Document': fileName,
+          'Scan Status': 'Client-Side Vision OCR Complete'
+        };
+        let findings = ['Document analyzed with clinical OCR heuristics'];
+
+        if (lowerName.includes('trop') || lowerName.includes('card') || lowerName.includes('ecg')) {
+          extractedText = 'SEROLOGY PANEL: High-Sensitivity Troponin-I: 2.15 ng/mL (Ref < 0.04 ng/mL). CK-MB: 38 U/L. ECG rhythm demonstrates ST segment depression in leads V4-V6.';
+          extractedKeyValues = { 'Troponin I': '2.15 ng/mL (CRITICAL HIGH)', 'CK-MB': '38 U/L (ELEVATED)', 'ECG Finding': 'ST depression V4-V6' };
+          findings = ['Marked cardiac Troponin I elevation indicates ongoing myocardial ischemic injury', 'ECG shows subendocardial ischemic pattern'];
+        } else if (lowerName.includes('xray') || lowerName.includes('chest') || lowerName.includes('lung') || lowerName.includes('cxr')) {
+          extractedText = 'CHEST RADIOGRAPHY REPORT: Patchy airspace consolidation identified in the right mid and lower lung zones. Impression: Lobar bronchopneumonia.';
+          extractedKeyValues = { 'Lung Fields': 'Consolidation in RML / RLL', 'Impression': 'Acute Bacterial Pneumonia' };
+          findings = ['Right lung consolidation compatible with bacterial pneumonia', 'Normal cardiac silhouette'];
+        } else if (lowerName.includes('blood') || lowerName.includes('cbc') || lowerName.includes('panel')) {
+          extractedText = 'COMPLETE BLOOD COUNT: WBC: 15.6 x 10^3/uL HIGH. CRP: 64 mg/L. Hemoglobin: 12.8 g/dL.';
+          extractedKeyValues = { 'WBC': '15.6 x 10^3/uL (ELEVATED)', 'C-Reactive Protein': '64 mg/L (HIGH)', 'Hemoglobin': '12.8 g/dL (Normal)' };
+          findings = ['Leukocytosis with acute inflammatory response', 'Significantly elevated C-reactive protein'];
+        }
+
         doc = {
           id: `doc-${Date.now().toString().slice(-5)}`,
           name: fileName,
           type: 'lab_report',
           size: `${(file.size / 1024).toFixed(1)} KB`,
-          extractedText: `DOCUMENT OCR SCAN: Extracted from ${fileName}. Patient diagnostic metrics within observed clinical thresholds.`,
-          extractedKeyValues: {
-            'Document': fileName,
-            'Scan Status': 'Client-Side Vision OCR Complete'
-          },
-          findings: ['Document analyzed with clinical OCR heuristics'],
+          extractedText,
+          extractedKeyValues,
+          findings,
           uploadedAt: 'Just now'
         };
       }
@@ -173,9 +206,17 @@ export default function PatientIntakePage() {
 
   // Submit and run triage evaluation
   const handleSubmitTriage = async () => {
-    if (!chiefComplaint.trim()) {
-      alert('Please specify your chief complaint or symptoms.');
+    setFormError(null);
+    const effectiveChiefComplaint = chiefComplaint.trim() || symptomsDescription.trim().slice(0, 80);
+
+    if (!effectiveChiefComplaint) {
+      setFormError('Please enter your chief complaint or symptom description before running the AI assessment.');
+      setCurrentStep(3);
       return;
+    }
+
+    if (!chiefComplaint.trim() && effectiveChiefComplaint) {
+      setChiefComplaint(effectiveChiefComplaint);
     }
 
     setIsSubmitting(true);
@@ -199,33 +240,35 @@ export default function PatientIntakePage() {
 
     try {
       let triageResult: TriageResult | null = null;
-      try {
-        const response = await fetch('/api/triage', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: name || 'Patient Anonymous',
-            age: Number(age) || 35,
-            gender,
-            chiefComplaint,
-            symptomsDescription: symptomsDescription || chiefComplaint,
-            symptomDuration,
-            severity,
-            allergies: parsedAllergies,
-            preExistingConditions: parsedPreExisting,
-            currentMedications: parsedMeds,
-            vitals,
-            uploadedReportsText: reportsText,
-            apiKey: customApiKey || undefined
-          })
-        });
+      if (!isStaticMode()) {
+        try {
+          const response = await fetch('/api/triage', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: name || 'Patient Anonymous',
+              age: Number(age) || 35,
+              gender,
+              chiefComplaint: effectiveChiefComplaint,
+              symptomsDescription: symptomsDescription || effectiveChiefComplaint,
+              symptomDuration,
+              severity,
+              allergies: parsedAllergies,
+              preExistingConditions: parsedPreExisting,
+              currentMedications: parsedMeds,
+              vitals,
+              uploadedReportsText: reportsText,
+              apiKey: customApiKey || undefined
+            })
+          });
 
-        if (response.ok) {
-          const resultData = await response.json();
-          triageResult = resultData.result;
+          if (response.ok) {
+            const resultData = await response.json();
+            triageResult = resultData.result;
+          }
+        } catch (e) {
+          console.warn('API route call fallback, running in-browser clinical engine:', e);
         }
-      } catch (e) {
-        console.warn('API route call fallback, running in-browser clinical engine:', e);
       }
 
       if (!triageResult) {
@@ -234,8 +277,8 @@ export default function PatientIntakePage() {
             name: name || 'Patient Anonymous',
             age: Number(age) || 35,
             gender,
-            chiefComplaint,
-            symptomsDescription: symptomsDescription || chiefComplaint,
+            chiefComplaint: effectiveChiefComplaint,
+            symptomsDescription: symptomsDescription || effectiveChiefComplaint,
             symptomDuration,
             severity,
             allergies: parsedAllergies,
@@ -257,8 +300,8 @@ export default function PatientIntakePage() {
         gender,
         contactNumber: contactNumber || '+1 (555) 000-0000',
         bloodGroup,
-        chiefComplaint,
-        symptomsDescription: symptomsDescription || chiefComplaint,
+        chiefComplaint: effectiveChiefComplaint,
+        symptomsDescription: symptomsDescription || effectiveChiefComplaint,
         symptomDuration,
         severity,
         allergies: parsedAllergies,
@@ -279,7 +322,7 @@ export default function PatientIntakePage() {
       }
     } catch (err) {
       console.error('Error submitting triage:', err);
-      alert('Error running AI triage. Please verify your connection.');
+      setFormError('Error running AI triage evaluation. Please check your inputs and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -390,6 +433,39 @@ export default function PatientIntakePage() {
           </div>
 
           <div className="p-6 sm:p-8">
+            {formError && (
+              <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                  <span>{formError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFormError(null)}
+                  className="text-rose-600 hover:underline text-[11px]"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {presetBanner && currentStep < 5 && (
+              <div className="mb-5 p-3.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <CheckCircle className="w-4 h-4 text-teal-700 flex-shrink-0" />
+                  <span>{presetBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSubmitTriage}
+                  disabled={isSubmitting}
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold shadow-xs transition-all"
+                >
+                  {isSubmitting ? 'Evaluating...' : '⚡ Run AI Assessment Now'}
+                </button>
+              </div>
+            )}
+
             {/* STEP 1: Personal Demographics */}
             {currentStep === 1 && (
               <div className="space-y-6 animate-in fade-in">
@@ -989,8 +1065,14 @@ export default function PatientIntakePage() {
                       setName('');
                       setChiefComplaint('');
                       setSymptomsDescription('');
+                      setAllergiesInput('');
+                      setPreExistingInput('');
+                      setMedicationsInput('');
                       setUploadedReports([]);
                       setEvaluationResult(null);
+                      setNewPatientId(null);
+                      setPresetBanner(null);
+                      setFormError(null);
                     }}
                     className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold"
                   >

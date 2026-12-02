@@ -36,6 +36,7 @@ jobs:
       - name: Build with Next.js Export
         env:
           GITHUB_ACTIONS: "true"
+          NEXT_PUBLIC_STATIC_EXPORT: "true"
         run: npx next build
 
       - name: Upload artifact

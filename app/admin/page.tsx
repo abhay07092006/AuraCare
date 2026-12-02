@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export default function AdminAnalyticsPage() {
-  const { patients, resources, updateResources } = useAuraCare();
+  const { patients, resources, updateResources, isHydrated } = useAuraCare();
 
   const [isSurgeDeclared, setIsSurgeDeclared] = useState(false);
 
@@ -92,7 +92,10 @@ export default function AdminAnalyticsPage() {
 
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-500">
-              Last Sync: <strong className="font-mono text-slate-700">{new Date(resources.lastUpdated).toLocaleTimeString()}</strong>
+              Last Sync:{' '}
+              <strong className="font-mono text-slate-700">
+                {isHydrated ? new Date(resources.lastUpdated).toLocaleTimeString() : 'Syncing...'}
+              </strong>
             </span>
 
             {isHighLoad && (
